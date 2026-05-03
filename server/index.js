@@ -49,6 +49,22 @@ let dbConnected = false;
                 );
                 console.log(`📊 Loaded ${students.length} students from database (marked offline)`);
                 
+                // Create default student accounts if they don't exist
+                const defaultStudents = [
+                    { studentId: 'student1', password: 'pass1', name: 'أحمد محمد' },
+                    { studentId: 'student2', password: 'pass2', name: 'فاطمة علي' },
+                    { studentId: 'student3', password: 'pass3', name: 'محمد حسن' },
+                    { studentId: 'student4', password: 'pass4', name: 'سارة أحمد' }
+                ];
+                
+                for (const studentData of defaultStudents) {
+                    const existing = await Student.findOne({ studentId: studentData.studentId });
+                    if (!existing) {
+                        await Student.create(studentData);
+                        console.log(`👤 Created default student: ${studentData.name} (${studentData.studentId})`);
+                    }
+                }
+                
                 // Load active test sessions
                 const activeSessions = await TestSession.find({ status: 'Active' });
                 activeSessions.forEach(session => {
@@ -87,8 +103,8 @@ io.on('connection', (socket) => {
     // ===== STUDENT LOGIN =====
     socket.on('student_login', async (data) => {
         try {
-            // Check if student already exists (by name)
-            let existingStudent = students.find(s => s.name === data.name);
+            // Check if student already exists (by studentId)
+            let existingStudent = students.find(s => s.studentId === data.studentId);
             
             if (existingStudent) {
                 // Update existing student's socket ID and status
@@ -100,7 +116,7 @@ io.on('connection', (socket) => {
                 if (dbConnected) {
                     try {
                         await Student.updateOne(
-                            { name: data.name },
+                            { studentId: data.studentId },
                             { 
                                 socketId: socket.id,
                                 status: 'Online',
@@ -112,8 +128,9 @@ io.on('connection', (socket) => {
                     }
                 }
             } else {
-                // Create new student
+                // Create new student (this shouldn't happen with DB accounts, but just in case)
                 const student = {
+                    studentId: data.studentId,
                     name: data.name,
                     socketId: socket.id,
                     status: 'Online',
@@ -570,6 +587,26 @@ app.get('/api/students', async (req, res) => {
         } else {
             res.json(students);
         }
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Student login
+app.post('/api/login', async (req, res) => {
+    try {
+        const { studentId, password } = req.body;
+        
+        if (!dbConnected) {
+            return res.status(503).json({ error: 'Database not available' });
+        }
+        
+        const student = await Student.findOne({ studentId, password });
+        if (!student) {
+            return res.status(401).json({ error: 'Invalid student ID or password' });
+        }
+        
+        res.json({ success: true, student: { id: student._id, studentId: student.studentId, name: student.name } });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

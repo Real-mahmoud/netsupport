@@ -58,7 +58,7 @@ function TutorApp() {
     });
     socket.on('student_deleted', (data) => {
       if (!data.success) {
-        alert('خطأ في حذف الطالب: ' + data.error);
+        Swal.fire({ icon: 'error', title: 'خطأ', text: 'خطأ في حذف الطالب: ' + data.error, confirmButtonColor: '#f56565' });
       }
     });
 
@@ -152,9 +152,21 @@ function TutorApp() {
     setSelected(prev => prev.length === students.length ? [] : students.map(s => s.socketId));
   };
 
-  const handleDeleteStudent = (student) => {
-    if (!window.confirm(`هل أنت متأكد من حذف الطالب ${student.name}؟`)) return;
-    socket.emit('delete_student', { studentId: student.socketId, studentName: student.name });
+  const handleDeleteStudent = async (student) => {
+    const result = await Swal.fire({
+      title: 'تأكيد الحذف',
+      text: `هل أنت متأكد من حذف الطالب ${student.name}؟`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#f56565',
+      cancelButtonColor: '#718096',
+      confirmButtonText: 'نعم، احذف',
+      cancelButtonText: 'إلغاء'
+    });
+
+    if (result.isConfirmed) {
+      socket.emit('delete_student', { studentId: student.socketId, studentName: student.name });
+    }
   };
 
   const refreshStudentList = async () => {
@@ -534,75 +546,168 @@ function TutorApp() {
           <button style={{ ...styles.btn('#667eea'), width: '100%', marginBottom: '10px' }} onClick={() => {
             setExamQuestions([...examQuestions, { text: '', options: ['', '', '', ''], correct: 0, points: 1 }]);
           }}>+ إضافة سؤال</button>
+
+          <button style={{ ...styles.btn('#48bb78'), width: '100%', marginBottom: '10px' }} onClick={async () => {
+            if (!examTitle.trim()) {
+              Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'يرجى إدخال عنوان الاختبار', confirmButtonColor: '#ed8936' });
+              return;
+            }
+            if (examQuestions.length === 0) {
+              Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'يرجى إضافة سؤال واحد على الأقل', confirmButtonColor: '#ed8936' });
+              return;
+            }
+
+            // Validate questions
+            for (let i = 0; i < examQuestions.length; i++) {
+              const q = examQuestions[i];
+              if (!q.text.trim()) {
+                Swal.fire({ icon: 'warning', title: 'تنبيه', text: `يرجى إدخال نص السؤال ${i + 1}`, confirmButtonColor: '#ed8936' });
+                return;
+              }
+              if (q.options.some(opt => !opt.trim())) {
+                Swal.fire({ icon: 'warning', title: 'تنبيه', text: `يرجى إدخال جميع الخيارات للسؤال ${i + 1}`, confirmButtonColor: '#ed8936' });
+                return;
+              }
+            }
+
+            try {
+              const response = await fetch('http://localhost:5000/api/exams', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  title: examTitle,
+                  questions: examQuestions
+                })
+              });
+
+              if (response.ok) {
+                const result = await response.json();
+                Swal.fire({ icon: 'success', title: 'تم إنشاء الاختبار', text: 'تم حفظ الاختبار بنجاح', confirmButtonColor: '#48bb78' });
+                setExamTitle('');
+                setExamQuestions([]);
+                // Refresh exams list
+                const examsResponse = await fetch('http://localhost:5000/api/exams');
+                if (examsResponse.ok) {
+                  const exams = await examsResponse.json();
+                  setAllExams(exams);
+                }
+              } else {
+                const error = await response.json();
+                Swal.fire({ icon: 'error', title: 'خطأ', text: 'خطأ في حفظ الاختبار: ' + error.error, confirmButtonColor: '#f56565' });
+              }
+            } catch (error) {
+              Swal.fire({ icon: 'error', title: 'خطأ', text: 'خطأ في الاتصال بالخادم', confirmButtonColor: '#f56565' });
+            }
+          }}>💾 إنشاء الاختبار</button>
         </div>
       )}
 
       {/* Results Tab */}
-      {activeTab === 'results' && (
+      {activeTab === 'results' && results.length > 0 && (
         <div style={styles.card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
             <h2 style={{ margin: 0 }}>📊 النتائج والتقارير</h2>
-            <button style={styles.btn('#667eea')} onClick={generateReport}>
-              🖨️ طباعة التقرير
-            </button>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button style={styles.btn('#667eea')} onClick={generateReport}>
+                🖨️ طباعة التقرير
+              </button>
+              <button style={styles.btn('#f56565')} onClick={() => {
+                Swal.fire({
+                  title: 'حذف جميع النتائج',
+                  text: 'هل أنت متأكد من حذف جميع النتائج؟',
+                  icon: 'warning',
+                  showCancelButton: true,
+                  confirmButtonColor: '#f56565',
+                  cancelButtonColor: '#718096',
+                  confirmButtonText: 'نعم، احذف',
+                  cancelButtonText: 'إلغاء'
+                }).then((result) => {
+                  if (result.isConfirmed) {
+                    setResults([]);
+                    Swal.fire('تم!', 'تم حذف جميع النتائج.', 'success');
+                  }
+                });
+              }}>🗑️ مسح النتائج</button>
+            </div>
           </div>
 
-          {results.length === 0 ? (
-            <p style={{ color: '#a0aec0', textAlign: 'center', padding: '20px' }}>لا توجد نتائج بعد</p>
-          ) : (
-            <div>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#1a365d', color: 'white' }}>
-                    <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>اسم الطالب</th>
-                    <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>النسبة %</th>
-                    <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>النقاط</th>
-                    <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>الأسئلة المجابة</th>
+          <div>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#1a365d', color: 'white' }}>
+                  <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>اسم الطالب</th>
+                  <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>النسبة %</th>
+                  <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>النقاط</th>
+                  <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #cbd5e0' }}>الأسئلة المجابة</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.map((r, i) => (
+                  <tr key={i} style={{ borderBottom: '1px solid #edf2f7' }}>
+                    <td style={{ padding: '12px' }}>{r.studentName}</td>
+                    <td style={{ padding: '12px', fontWeight: 'bold', color: r.percentage >= 50 ? '#38a169' : '#e53e3e' }}>
+                      {r.percentage}%
+                    </td>
+                    <td style={{ padding: '12px' }}>{r.score}/{r.totalPoints}</td>
+                    <td style={{ padding: '12px' }}>{r.questionsAnswered}/{r.totalQuestions}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {results.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid #edf2f7' }}>
-                      <td style={{ padding: '12px' }}>{r.studentName}</td>
-                      <td style={{ padding: '12px', fontWeight: 'bold', color: r.percentage >= 50 ? '#38a169' : '#e53e3e' }}>
-                        {r.percentage}%
-                      </td>
-                      <td style={{ padding: '12px' }}>{r.score}/{r.totalPoints}</td>
-                      <td style={{ padding: '12px' }}>{r.questionsAnswered}/{r.totalQuestions}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                ))}
+              </tbody>
+            </table>
 
-              {results.length > 0 && (
-                <div style={{ backgroundColor: '#edf2f7', padding: '15px', marginTop: '20px', borderRadius: '8px' }}>
-                  <h4 style={{ marginTop: 0 }}>📈 الإحصائيات:</h4>
-                  <p>المتوسط: {(results.reduce((s, r) => s + r.percentage, 0) / results.length).toFixed(2)}%</p>
-                  <p>الأعلى: {Math.max(...results.map(r => r.percentage))}%</p>
-                  <p>الأدنى: {Math.min(...results.map(r => r.percentage))}%</p>
-                  <p>الناجحون: {results.filter(r => r.percentage >= 50).length} من {results.length}</p>
-                </div>
-              )}
+            <div style={{ backgroundColor: '#edf2f7', padding: '15px', marginTop: '20px', borderRadius: '8px' }}>
+              <h4 style={{ marginTop: 0 }}>📈 الإحصائيات:</h4>
+              <p>المتوسط: {(results.reduce((s, r) => s + r.percentage, 0) / results.length).toFixed(2)}%</p>
+              <p>الأعلى: {Math.max(...results.map(r => r.percentage))}%</p>
+              <p>الأدنى: {Math.min(...results.map(r => r.percentage))}%</p>
+              <p>الناجحون: {results.filter(r => r.percentage >= 50).length} من {results.length}</p>
             </div>
-          )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'results' && results.length === 0 && (
+        <div style={styles.card}>
+          <p style={{ color: '#a0aec0', textAlign: 'center', padding: '20px', fontSize: '1.1rem' }}>📊 لا توجد نتائج حتى الآن</p>
         </div>
       )}
 
       {/* Settings Tab */}
       {activeTab === 'settings' && (
         <div style={styles.card}>
-          <h2 style={{ marginTop: 0 }}>⚙️ الإعدادات</h2>
-          <div style={{ backgroundColor: '#f0f2f5', padding: '15px', borderRadius: '8px' }}>
+          <h2 style={{ marginTop: 0 }}>⚙️ الإعدادات والأدوات</h2>
+          
+          {/* System Info */}
+          <div style={{ backgroundColor: '#f0f2f5', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
+            <h3 style={{ margin: '0 0 10px 0', color: '#2d3748' }}>معلومات النظام</h3>
             <p><strong>إصدار النظام:</strong> 2.0 (مع قاعدة البيانات)</p>
             <p><strong>الخادم:</strong> http://localhost:5000</p>
             <p><strong>حالة الاتصال:</strong> {serverStatus === 'Connected' ? 'متصل ✓' : 'غير متصل ✗'}</p>
             <p><strong>الطلاب في النظام:</strong> {students.length}</p>
             <p><strong>النتائج المحفوظة:</strong> {results.length}</p>
             <p><strong>الاختبار النشط:</strong> {activeTest || 'لا يوجد'}</p>
+            <p><strong>الاختبارات المتاحة:</strong> {allExams.length}</p>
           </div>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '15px', flexWrap: 'wrap' }}>
-            <button style={{ ...styles.btn('#667eea'), flex: 1, minWidth: '140px' }} onClick={refreshStudentList}>تحديث قائمة الطلاب</button>
-            <button style={{ ...styles.btn('#f56565'), flex: 1, minWidth: '140px' }} onClick={removeOfflineFromView}>إخفاء الطلاب غير المتصلين</button>
+
+          {/* Quick Actions */}
+          <div style={{ marginBottom: '20px' }}>
+            <h3 style={{ margin: '0 0 10px 0', color: '#2d3748' }}>الإجراءات السريعة</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+              <button style={{ ...styles.btn('#667eea') }} onClick={refreshStudentList}>🔄 تحديث قائمة الطلاب</button>
+              <button style={{ ...styles.btn('#f56565') }} onClick={removeOfflineFromView}>👻 إخفاء الطلاب غير المتصلين</button>
+              <button style={{ ...styles.btn('#48bb78') }} onClick={() => window.location.reload()}>♻️ إعادة تحميل الصفحة</button>
+            </div>
+          </div>
+
+          {/* Student Accounts */}
+          <div style={{ backgroundColor: '#e6fffa', padding: '15px', borderRadius: '8px', border: '1px solid #b2f5ea' }}>
+            <h3 style={{ margin: '0 0 10px 0', color: '#065f46' }}>حسابات الطلاب الافتراضية</h3>
+            <div style={{ fontSize: '0.9rem', color: '#065f46' }}>
+              <p><strong>student1</strong> - كلمة المرور: pass1 (أحمد محمد)</p>
+              <p><strong>student2</strong> - كلمة المرور: pass2 (فاطمة علي)</p>
+              <p><strong>student3</strong> - كلمة المرور: pass3 (محمد حسن)</p>
+              <p><strong>student4</strong> - كلمة المرور: pass4 (سارة أحمد)</p>
+            </div>
           </div>
         </div>
       )}

@@ -200,7 +200,7 @@ function DesignerApp() {
         + إضافة سؤال جديد
       </button>
       <button style={{ ...styles.btn, ...styles.btnSuccess }} onClick={handleSave}>
-        💾 حفظ الاختبار
+        � إرسال الاختبار للنظام
       </button>
     </div>
   );

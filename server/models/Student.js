@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 // Student Schema
 const studentSchema = new mongoose.Schema({
+  studentId: { type: String, required: true, unique: true },
+  password: { type: String, required: true },
   name: { type: String, required: true },
   socketId: String,
   status: { type: String, enum: ['Online', 'Offline', 'Testing'], default: 'Offline' },

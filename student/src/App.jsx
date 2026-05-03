@@ -31,6 +31,8 @@ if (!document.querySelector('style[data-app-styles]')) {
 }
 
 function StudentApp() {
+  const [studentId, setStudentId] = useState('');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -43,8 +45,85 @@ function StudentApp() {
   const [startTime, setStartTime] = useState(null);
   const [hasResumedSession, setHasResumedSession] = useState(false);
 
-  // Load exam state from localStorage on mount
+  // Login function
+  const handleLogin = async () => {
+    if (!studentId.trim() || !password.trim()) {
+      Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'يرجى إدخال رقم الطالب وكلمة المرور', confirmButtonColor: '#667eea' });
+      return;
+    }
+
+    try {
+      const response = await fetch('http://localhost:5000/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId, password })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setName(data.student.name);
+        setIsLoggedIn(true);
+        localStorage.setItem('student_login', JSON.stringify({ studentId, name: data.student.name }));
+        socket.emit('student_login', { studentId, name: data.student.name });
+        Swal.fire({ icon: 'success', title: 'تم تسجيل الدخول', text: `مرحباً ${data.student.name}`, confirmButtonColor: '#48bb78' });
+      } else {
+        Swal.fire({ icon: 'error', title: 'خطأ', text: data.error, confirmButtonColor: '#f56565' });
+      }
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'خطأ', text: 'خطأ في الاتصال بالخادم', confirmButtonColor: '#f56565' });
+    }
+  };
+
+  // Logout function
+  const handleLogout = () => {
+    // Save exam state if currently in exam
+    if (currentExam && timeRemaining !== null && startTime && !isNaN(startTime.getTime()) && currentExam.duration) {
+      const endTime = new Date(startTime.getTime() + (currentExam.duration * 60000));
+      if (!isNaN(endTime.getTime())) {
+        localStorage.setItem('exam_state', JSON.stringify({
+          exam: currentExam,
+          answers,
+          testId,
+          currentQuestion,
+          startTime: startTime.toISOString(),
+          endTime: endTime.toISOString(),
+          timeRemaining
+        }));
+      }
+    }
+    
+    setIsLoggedIn(false);
+    setStudentId('');
+    setPassword('');
+    setName('');
+    localStorage.removeItem('student_login');
+    socket.emit('student_logout', { name });
+    
+    Swal.fire({
+      icon: 'info',
+      title: 'تم تسجيل الخروج',
+      text: 'تم تسجيل خروجك بنجاح',
+      confirmButtonColor: '#3182ce'
+    });
+  };
+
+  // Load login and exam state from localStorage on mount
   useEffect(() => {
+    const savedLogin = localStorage.getItem('student_login');
+    if (savedLogin) {
+      try {
+        const loginData = JSON.parse(savedLogin);
+        setStudentId(loginData.studentId);
+        setName(loginData.name);
+        setIsLoggedIn(true);
+        socket.emit('student_login', { studentId: loginData.studentId, name: loginData.name });
+      } catch (err) {
+        console.log('Failed to restore login state:', err);
+        localStorage.removeItem('student_login');
+      }
+    }
+
     const savedExam = localStorage.getItem('exam_state');
     if (savedExam) {
       try {
@@ -57,7 +136,6 @@ function StudentApp() {
         if (isNaN(startTimeDate.getTime()) || isNaN(endTimeDate.getTime())) {
           // Invalid dates, clear localStorage
           localStorage.removeItem('exam_state');
-          localStorage.removeItem('student_name');
           return;
         }
         
@@ -75,24 +153,13 @@ function StudentApp() {
           const remainingSeconds = Math.floor((endTime - now) / 1000);
           setTimeRemaining(remainingSeconds);
           setHasResumedSession(true);
-          
-          // Try to restore login state
-          const savedName = localStorage.getItem('student_name');
-          if (savedName) {
-            setName(savedName);
-            setIsLoggedIn(true);
-            socket.emit('student_login', { name: savedName });
-          }
         } else {
           // Exam expired, clear it
           localStorage.removeItem('exam_state');
-          localStorage.removeItem('student_name');
         }
       } catch (err) {
         console.log('Failed to restore exam state:', err);
-        // Clear corrupted data
         localStorage.removeItem('exam_state');
-        localStorage.removeItem('student_name');
       }
     }
   }, []);
@@ -136,21 +203,24 @@ function StudentApp() {
     if (!currentExam || submitted) return;
 
     // Save exam state to localStorage before each second
-    if (timeRemaining !== null) {
-      localStorage.setItem('exam_state', JSON.stringify({
-        exam: currentExam,
-        answers,
-        testId,
-        currentQuestion,
-        startTime: startTime.toISOString(),
-        endTime: new Date(new Date(startTime).getTime() + (currentExam.duration * 60000)).toISOString(),
-        timeRemaining
-      }));
+    if (timeRemaining !== null && startTime && !isNaN(startTime.getTime()) && currentExam.duration) {
+      const endTime = new Date(startTime.getTime() + (currentExam.duration * 60000));
+      if (!isNaN(endTime.getTime())) {
+        localStorage.setItem('exam_state', JSON.stringify({
+          exam: currentExam,
+          answers,
+          testId,
+          currentQuestion,
+          startTime: startTime.toISOString(),
+          endTime: endTime.toISOString(),
+          timeRemaining
+        }));
+      }
     }
 
     const timer = setInterval(() => {
       setTimeRemaining(prev => {
-        if (prev <= 1) {
+        if (prev <= 1 && !submitted) {
           handleSubmitExam();
           return 0;
         }
@@ -160,21 +230,6 @@ function StudentApp() {
 
     return () => clearInterval(timer);
   }, [currentExam, submitted, answers, currentQuestion, timeRemaining]);
-
-  const handleLogin = () => {
-    if (name.trim()) {
-      socket.emit('student_login', { name });
-      localStorage.setItem('student_name', name);
-      setIsLoggedIn(true);
-    } else {
-      Swal.fire({
-        icon: 'warning',
-        title: 'تنبيه',
-        text: 'يرجى إدخال اسمك',
-        confirmButtonColor: '#ed8936'
-      });
-    }
-  };
 
   // Check for active tests after login
   useEffect(() => {
@@ -428,10 +483,7 @@ function StudentApp() {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
       gap: '12px', 
-      marginTop: '25px',
-      '@media (max-width: 640px)': {
-        gridTemplateColumns: '1fr'
-      }
+      marginTop: '25px'
     }
   };
 
@@ -556,9 +608,17 @@ function StudentApp() {
           
           <input 
             style={styles.input} 
-            placeholder="أدخل اسمك بالكامل..." 
-            value={name} 
-            onChange={e => setName(e.target.value)}
+            placeholder="رقم الطالب (مثال: student1)" 
+            value={studentId} 
+            onChange={e => setStudentId(e.target.value)}
+            onKeyPress={e => e.key === 'Enter' && handleLogin()}
+          />
+          <input 
+            style={{...styles.input, marginTop: '15px'}} 
+            type="password"
+            placeholder="كلمة المرور" 
+            value={password} 
+            onChange={e => setPassword(e.target.value)}
             onKeyPress={e => e.key === 'Enter' && handleLogin()}
           />
           <button 
@@ -577,6 +637,12 @@ function StudentApp() {
           <div style={{ textAlign: 'center', marginBottom: '40px' }}>
             <h1 style={{ color: '#2d3748', marginTop: 0, fontSize: 'clamp(1.5rem, 4vw, 2.2rem)' }}>👋 مرحباً يا {name}</h1>
             <p style={{ color: '#718096', margin: '10px 0 0 0' }}>متصل بنظام الفصل الذكي</p>
+            <button 
+              style={{...styles.button, background: '#e53e3e', marginTop: '15px', fontSize: '0.9rem', padding: '8px 16px'}} 
+              onClick={handleLogout}
+            >
+              🚪 تسجيل الخروج
+            </button>
           </div>
 
           {hasResumedSession ? (
